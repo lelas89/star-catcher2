@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>صيّاد النجوم</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Tahoma, Arial, sans-serif;
+      background: #10152c;
+      color: #fff;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      min-height: 100vh;
+      margin: 0;
+      display: grid;
+      place-items: center;
+      padding: 18px;
+      background:
+        radial-gradient(ellipse at 50% 0%, #263365 0%, transparent 55%),
+        #10152c;
+    }
+
+    .game {
+      width: min(100%, 560px);
+      text-align: center;
+    }
+
+    h1 {
+      margin: 0 0 6px;
+      color: #ffe27a;
+      font-size: clamp(1.7rem, 6vw, 2.4rem);
+      text-shadow: 0 0 20px #ffc85766;
+    }
+
+    .subtitle { margin: 0 0 16px; color: #b7c1e8; }
+
+    .hud {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .pill {
+      flex: 1;
+      padding: 10px 12px;
+      border: 1px solid #ffffff20;
+      border-radius: 14px;
+      background: #ffffff0d;
+      font-weight: bold;
+    }
+
+    .pill span { color: #ffe27a; }
+
+    .board {
+      position: relative;
+      overflow: hidden;
+      border: 2px solid #ffffff25;
+      border-radius: 20px;
+      background: #101a3c;
+      box-shadow: 0 18px 55px #0007;
+      touch-action: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .overlay {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-content: center;
+      gap: 12px;
+      padding: 24px;
+      background: #10152ccc;
+      backdrop-filter: blur(5px);
+    }
+
+    .overlay[hidden] { display: none; }
+    .overlay h2 { margin: 0; color: #ffe27a; font-size: 1.8rem; }
+    .overlay p { margin: 0; line-height: 1.8; color: #e2e7ff; }
+
+    button {
+      border: 0;
+      border-radius: 999px;
+      padding: 13px 25px;
+      color: #241a05;
+      background: linear-gradient(135deg, #ffe27a, #ffad5c);
+      font: inherit;
+      font-weight: bold;
+      cursor: pointer;
+      box-shadow: 0 6px 20px #ffbf4a45;
+      transition: transform .15s, filter .15s;
+    }
+
+    button:hover { transform: translateY(-2px); filter: brightness(1.08); }
+    button:active { transform: translateY(1px); }
+    .help { margin: 12px 0 0; color: #aab4da; font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <main class="game">
+    <h1>🌟 صيّاد النجوم 🌟</h1>
+    <p class="subtitle">اجمع النجوم وتفادَ النيازك!</p>
+
+    <section class="hud" aria-label="إحصائيات اللعبة">
+      <div class="pill">النقاط: <span id="score">٠</span></div>
+      <div class="pill">الأفضل: <span id="best">٠</span></div>
+      <div class="pill">المحاولات: <span id="lives">❤️❤️❤️</span></div>
+    </section>
+
+    <div class="board">
+      <canvas id="canvas" width="520" height="640" aria-label="مساحة اللعب"></canvas>
+      <div class="overlay" id="overlay">
+        <h2 id="overlayTitle">مستعد للمغامرة؟</h2>
+        <p id="overlayText">حرّك سفينتك واجمع أكبر عدد من النجوم.<br>انتبه من النيازك! لديك ٣ محاولات.</p>
+        <button id="startButton">ابدأ اللعب</button>
+      </div>
+    </div>
+    <p class="help">التحكم: ← → أو A / D — وعلى الجوال اسحب السفينة بإصبعك</p>
+  </main>
+
+  <script>
+    (() => {
+      const canvas = document.getElementById("canvas");
+      const ctx = canvas.getContext("2d");
+      const scoreEl = document.getElementById("score");
+      const bestEl = document.getElementById("best");
+      const livesEl = document.getElementById("lives");
+      const overlay = document.getElementById("overlay");
+      const overlayTitle = document.getElementById("overlayTitle");
+      const overlayText = document.getElementById("overlayText");
+      const startButton = document.getElementById("startButton");
+      const width = canvas.width;
+      const height = canvas.height;
+      const keys = new Set();
+      const arabicNumber = new Intl.NumberFormat("ar");
+      let best = loadBest();
+      let score = 0;
+      let lives = 3;
+      let running = false;
+      let lastTime = 0;
+      let spawnTimer = 0;
+      let items = [];
+      let particles = [];
+      let stars = Array.from({ length: 75 }, () => ({
+        x: Math.random() * width,
+        y: Math.random() * height,
+        size: Math.random() * 2 + .5,
+        speed: Math.random() * 25 + 12
+      }));
+      const ship = { x: width / 2, y: height - 64, width: 48, height: 42, speed: 370 };
+
+      function loadBest() {
+        try {
+          return Number(localStorage.getItem("star-catcher-best")) || 0;
+        } catch {
+          return 0;
+        }
+      }
+
+      function updateHud() {
+        scoreEl.textContent = arabicNumber.format(score);
+        bestEl.textContent = arabicNumber.format(best);
+        livesEl.textContent = "❤️".repeat(lives) + "🖤".repeat(3 - lives);
+      }
+
+      function startGame() {
+        score = 0;
+        lives = 3;
+        items = [];
+        particles = [];
+        spawnTimer = 0;
+        ship.x = width / 2;
+        running = true;
+        lastTime = performance.now();
+        overlay.hidden = true;
+        updateHud();
+        requestAnimationFrame(loop);
+      }
+
+      function finishGame() {
+        running = false;
+        overlayTitle.textContent = "انتهت اللعبة!";
+        overlayText.innerHTML = `جمعت <strong>${arabicNumber.format(score)}</strong> نقطة.<br>هل تستطيع تحطيم رقمك القياسي؟`;
+        startButton.textContent = "العب مرة أخرى";
+        overlay.hidden = false;
+      }
+
+      function spawnItem() {
+        const meteorChance = Math.min(.38, .2 + score / 600);
+        const isMeteor = Math.random() < meteorChance;
+        const radius = isMeteor ? 17 + Math.random() * 7 : 12 + Math.random() * 5;
+        items.push({
+          x: radius + Math.random() * (width - radius * 2),
+          y: -radius,
+          radius,
+          speed: (isMeteor ? 180 : 145) + Math.random() * 65 + Math.min(score, 500) * .16,
+          drift: (Math.random() - .5) * 55,
+          type: isMeteor ? "meteor" : "star",
+          rotation: Math.random() * Math.PI
+        });
+      }
+
+      function burst(x, y, color) {
+        for (let i = 0; i < 12; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const speed = 50 + Math.random() * 160;
+          particles.push({
+            x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+            life: .45 + Math.random() * .3, color
+          });
+        }
+      }
+
+      function roundedShip() {
+        ctx.save();
+        ctx.translate(ship.x, ship.y);
+        ctx.fillStyle = "#69dcff";
+        ctx.shadowColor = "#55d9ff";
+        ctx.shadowBlur = 20;
+        ctx.beginPath();
+        ctx.moveTo(0, -ship.height / 2);
+        ctx.lineTo(ship.width / 2, ship.height / 2);
+        ctx.quadraticCurveTo(0, ship.height / 2 - 7, -ship.width / 2, ship.height / 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = "#effcff";
+        ctx.beginPath();
+        ctx.ellipse(0, 3, 8, 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#ff9d59";
+        ctx.beginPath();
+        ctx.moveTo(-10, ship.height / 2 - 1);
+        ctx.lineTo(0, ship.height / 2 + 17 + Math.random() * 7);
+        ctx.lineTo(10, ship.height / 2 - 1);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawItem(item) {
+        ctx.save();
+        ctx.translate(item.x, item.y);
+        item.rotation += .012;
+        ctx.rotate(item.rotation);
+        if (item.type === "star") {
+          ctx.fillStyle = "#ffe27a";
+          ctx.shadowColor = "#ffc83d";
+          ctx.shadowBlur = 18;
+          ctx.beginPath();
+          for (let i = 0; i < 10; i++) {
+            const radius = i % 2 === 0 ? item.radius : item.radius * .46;
+            const angle = -Math.PI / 2 + i * Math.PI / 5;
+            const x = Math.cos(angle) * radius;
+            const y = Math.sin(angle) * radius;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          ctx.fillStyle = "#ff755e";
+          ctx.shadowColor = "#ff4f43";
+          ctx.shadowBlur = 16;
+          ctx.beginPath();
+          ctx.arc(0, 0, item.radius, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = "#b83c45";
+          ctx.beginPath();
+          ctx.arc(-item.radius * .28, -item.radius * .1, item.radius * .25, 0, Math.PI * 2);
+          ctx.arc(item.radius * .33, item.radius * .26, item.radius * .17, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function draw() {
+        ctx.clearRect(0, 0, width, height);
+        const gradient = ctx.createLinearGradient(0, 0, 0, height);
+        gradient.addColorStop(0, "#17234b");
+        gradient.addColorStop(1, "#10152c");
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, width, height);
+
+        ctx.fillStyle = "#ffffff";
+        for (const star of stars) {
+          ctx.globalAlpha = .4 + Math.sin(star.y * .05) * .25;
+          ctx.beginPath();
+          ctx.arc(star.x, star.y, star.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        items.forEach(drawItem);
+        particles.forEach(p => {
+          ctx.globalAlpha = Math.max(0, p.life * 2);
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        ctx.globalAlpha = 1;
+        roundedShip();
+      }
+
+      function loop(now) {
+        if (!running) return;
+        const delta = Math.min((now - lastTime) / 1000, .04);
+        lastTime = now;
+        for (const star of stars) {
+          star.y += star.speed * delta;
+          if (star.y > height) { star.y = 0; star.x = Math.random() * width; }
+        }
+
+        if (keys.has("ArrowLeft") || keys.has("a")) ship.x -= ship.speed * delta;
+        if (keys.has("ArrowRight") || keys.has("d")) ship.x += ship.speed * delta;
+        ship.x = Math.max(ship.width / 2, Math.min(width - ship.width / 2, ship.x));
+
+        spawnTimer -= delta;
+        if (spawnTimer <= 0) {
+          spawnItem();
+          spawnTimer = Math.max(.32, .78 - score * .0015) + Math.random() * .32;
+        }
+
+        for (const item of items) {
+          item.y += item.speed * delta;
+          item.x += item.drift * delta;
+          const dx = item.x - ship.x;
+          const dy = item.y - (ship.y + 2);
+          if (Math.hypot(dx, dy) < item.radius + 19) {
+            item.caught = true;
+            if (item.type === "star") {
+              score += 10;
+              burst(item.x, item.y, "#ffe27a");
+            } else {
+              lives--;
+              burst(item.x, item.y, "#ff755e");
+              if (lives <= 0) finishGame();
+            }
+            updateHud();
+            if (score > best) {
+              best = score;
+              try { localStorage.setItem("star-catcher-best", String(best)); } catch {}
+            }
+          }
+        }
+        items = items.filter(item => !item.caught && item.y < height + item.radius);
+        for (const p of particles) {
+          p.x += p.vx * delta;
+          p.y += p.vy * delta;
+          p.life -= delta;
+        }
+        particles = particles.filter(p => p.life > 0);
+
+        draw();
+        if (running) requestAnimationFrame(loop);
+      }
+
+      function pointerMove(event) {
+        if (!running) return;
+        const rect = canvas.getBoundingClientRect();
+        ship.x = (event.clientX - rect.left) * width / rect.width;
+        ship.x = Math.max(ship.width / 2, Math.min(width - ship.width / 2, ship.x));
+      }
+
+      window.addEventListener("keydown", event => {
+        const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+        if (["ArrowLeft", "ArrowRight", " "].includes(key)) event.preventDefault();
+        keys.add(key);
+      });
+      window.addEventListener("keyup", event => {
+        const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+        keys.delete(key);
+      });
+      canvas.addEventListener("pointerdown", event => {
+        canvas.setPointerCapture(event.pointerId);
+        pointerMove(event);
+      });
+      canvas.addEventListener("pointermove", pointerMove);
+      startButton.addEventListener("click", startGame);
+      bestEl.textContent = arabicNumber.format(best);
+      draw();
+    })();
+  </script>
+</body>
+</html>
